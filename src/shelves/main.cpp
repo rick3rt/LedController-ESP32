@@ -1,8 +1,31 @@
+#if 1 
+#include <Arduino.h>
+
+const int MIC_PIN = 34;
+
+void setup() {
+    // Serial.begin(115200);
+    Serial.begin(460800);
+    
+    analogReadResolution(12);
+    analogSetPinAttenuation(MIC_PIN, ADC_11db);
+}
+
+void loop() {
+    int sample = analogRead(MIC_PIN);
+    Serial.println(sample);
+    delayMicroseconds(500);
+}
+
+
+
+#else 
+
+
 #include <Arduino.h>
 #include <FastLED.h>
 
 #include "config.h"
-#include "fxmath.h"
 
 // The shelves: two LED strips at different heights, no WiFi yet.
 // Change render() to change what they show.
@@ -17,24 +40,18 @@ CRGBSet upper(leds + LOWER_LEDS, UPPER_LEDS);
 
 namespace
 {
-    using namespace fx;
-
     // Called RENDER_FPS times a second, with now = millis(). Brightness is
     // applied afterwards, so colours here can use the full 0..255.
     void render(uint32_t now)
     {
-        // Warm white on both shelves...
-        lower.fill_solid(CRGB(255, 160, 70));
-        upper.fill_solid(CRGB(255, 160, 70));
-
-        // ...and an amber glow drifting to and fro along the upper one, once
-        // every 20 seconds: an example of something that moves.
-        float centre = wave(phase(now, 0.05f)); // 0..1 along the strip
+        // A rainbow along each strip, flowing away from its first LED. Hue
+        // runs 0..255 round the colour wheel and wraps, so it goes round once
+        // every 256 * 40 ms = 10 seconds: change the 40 to change the speed.
+        uint8_t hue = now / 40;
+        for (uint16_t i = 0; i < LOWER_LEDS; i++)
+            lower[i] = CHSV(hue - i * 256 / LOWER_LEDS, 255, 255);
         for (uint16_t i = 0; i < UPPER_LEDS; i++)
-        {
-            float x = (i + 0.5f) / UPPER_LEDS;
-            upper[i] = rgb(mix(toCol(upper[i]), {255, 90, 20}, bump(x, centre, 0.15f)));
-        }
+            upper[i] = CHSV(hue - i * 256 / UPPER_LEDS, 255, 255);
     }
 }
 
@@ -66,3 +83,5 @@ void loop()
     render(now);
     FastLED.show();
 }
+
+#endif

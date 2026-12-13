@@ -8,8 +8,8 @@
 // Two strips at different heights, each on its own data pin. If they are
 // chained on one data line instead, give both the same pin: the lower strip
 // must then come first on the wire.
-#define LOWER_PIN 25
-#define UPPER_PIN 26
+#define LOWER_PIN 18
+#define UPPER_PIN 19
 constexpr uint16_t LOWER_LEDS = 60;
 constexpr uint16_t UPPER_LEDS = 60;
 constexpr uint16_t NUM_LEDS = LOWER_LEDS + UPPER_LEDS;
