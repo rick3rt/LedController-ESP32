@@ -3,7 +3,7 @@
 #include "effects.h"
 
 // The painting's story told in light: a day and a night in the valley below
-// the volcanoes (src/story.cpp). The story text lives in the app.
+// the volcanoes (src/painting/story.cpp). The story text lives in the app.
 
 constexpr uint8_t NUM_STORY_SCENES = 9;
 extern const char *const STORY_SCENES[];

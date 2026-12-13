@@ -14,7 +14,7 @@
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
-#error "Copy include/secrets.example.h to include/secrets.h and fill in your WiFi details"
+#error "Copy include/common/secrets.example.h to include/common/secrets.h and fill in your WiFi details"
 #endif
 
 CRGB leds[NUM_LEDS];

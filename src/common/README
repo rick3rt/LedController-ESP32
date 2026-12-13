@@ -1,0 +1,4 @@
+Source files built into both firmwares, the painting and the shelves.
+
+Nothing yet: everything the painting has is built around its frame or its
+WiFi API. Headers both use (fxmath.h, the WiFi secrets) are in include/common.

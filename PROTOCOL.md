@@ -2,7 +2,7 @@
 
 How apps talk to the controller. The app's TypeScript types live in
 `LedController-App/src/device/protocol.ts`; change both together and bump
-`PROTOCOL_VERSION` (in `include/config.h` and `protocol.ts`) on breaking changes.
+`PROTOCOL_VERSION` (in `include/painting/config.h` and `protocol.ts`) on breaking changes.
 
 The device is the source of truth: it renders all effects and remembers its
 state across reboots. Every connected app sees every change.
