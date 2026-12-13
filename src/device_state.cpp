@@ -43,7 +43,7 @@ namespace
 
 namespace state
 {
-    void begin()
+    void begin(bool safeBrightness)
     {
         prefs.begin("led", false);
         std::lock_guard<std::mutex> g(lock);
@@ -67,6 +67,12 @@ namespace state
                 if (stored[k] >= p.min && stored[k] <= p.max)
                     current.params[i][k] = stored[k];
             }
+        }
+
+        if (safeBrightness && current.brightness > DeviceState{}.brightness)
+        {
+            current.brightness = DeviceState{}.brightness;
+            markDirty(); // so a later power cycle doesn't bring the old value back
         }
     }
 
@@ -132,6 +138,20 @@ namespace state
         if (!current.streaming)
             for (uint8_t k = 0; k < def.numParams(); k++)
                 params[def.params[k].id] = current.params[current.effect][k];
+    }
+
+    bool effectUpdate(uint8_t effect, const uint8_t *before, const uint8_t *after)
+    {
+        std::lock_guard<std::mutex> g(lock);
+        bool changed = false;
+        for (uint8_t k = 0; k < MAX_PARAMS; k++)
+        {
+            if (after[k] == before[k] || current.params[effect][k] != before[k])
+                continue;
+            current.params[effect][k] = after[k];
+            changed = true;
+        }
+        return changed && effect == current.effect && !current.streaming;
     }
 
     bool setStreaming(bool streaming)

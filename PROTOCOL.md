@@ -25,17 +25,21 @@ On connect the device sends `info`, then `state`.
 { "t": "info",
   "name": "LED Painting", "fw": "2.0.0", "proto": 1, "leds": 110,
   "layout": {
-    "start": "bottom-left", "dir": "ccw",              // first LED's corner, walking direction seen from the front
-    "sides": [{ "side": "bottom", "count": 24 }, { "side": "right", "count": 31 },
-              { "side": "top", "count": 24 },    { "side": "left", "count": 31 }]
+    "start": "bottom-right", "dir": "cw",              // first LED's corner, walking direction seen from the front
+    "sides": [{ "side": "bottom", "count": 24 }, { "side": "left", "count": 31 },
+              { "side": "top", "count": 24 },    { "side": "right", "count": 31 }]
   },
   "effects": [
-    { "id": "solid", "name": "Solid colour", "usesColor": true, "params": [] },
-    { "id": "fire", "name": "Fire", "usesColor": false, "params": [
+    { "id": "solid", "name": "Solid colour", "category": "Basics", "usesColor": true, "params": [] },
+    { "id": "fire", "name": "Fire", "category": "Lively", "usesColor": false, "params": [
         { "id": "spark", "name": "Sparking", "min": 0, "max": 255, "def": 120 },
         { "id": "palette", "name": "Palette", "min": 0, "max": 10, "def": 0, "options": ["Heat", "Fire", "..."] } ] }
   ] }
 ```
+
+`category` groups the effects by how lively they are: `Basics`, `Mellow`,
+`Lively`, `Energetic`, `Story`. Effects come grouped, in the order to show
+them. Firmware before 2.2 leaves it out.
 
 ```jsonc
 { "t": "state",
@@ -46,7 +50,8 @@ On connect the device sends `info`, then `state`.
 ```
 
 `state` is broadcast to all clients whenever anything changes, including
-changes made by the client itself.
+changes made by the client itself, and changes an effect makes to its own
+params: the story moves its `scene` param along as it plays.
 
 `{ "t": "pong" }` answers a ping. `{ "t": "error", "msg": "..." }` reports a bad message.
 
@@ -66,6 +71,22 @@ First byte is the kind, followed by `leds × 3` bytes of RGB in strip order.
 |---|---|---|
 | `0x01` | device → app | Live LED buffer, before global brightness is applied. Only sent to clients that asked for `preview`. |
 | `0x02` | app → device | Show this frame. The device switches to `"effect": "stream"` and returns to the previous effect when no frame arrives for 3 s. |
+
+## The story
+
+The `story` effect plays the painting's story, one light scene per chapter
+(the text is in the app, `src/story/chapters.ts`). Its params:
+
+| param | meaning |
+|---|---|
+| `scene` | The scene showing, an index into its `options`. Follows the story as it plays; set it to jump there. |
+| `hold` | `0` plays the whole story on a loop, `1` stays on `scene`. |
+| `minutes` | How long the whole story takes. |
+
+```sh
+curl -X POST http://ledpainting.local/api/state -H 'Content-Type: application/json' \
+     -d '{"on":true,"effect":"story","params":{"scene":7,"hold":1}}'   # stay on the sunset
+```
 
 ## REST
 

@@ -30,5 +30,8 @@ namespace layout
     uint16_t halfLength();
     uint16_t half(uint8_t which, uint16_t i);
 
+    // Painting width / height, from the LED counts (they are evenly spaced).
+    float aspect();
+
     void toJson(JsonObject out);
 }

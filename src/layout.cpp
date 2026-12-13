@@ -77,6 +77,17 @@ namespace layout
                           : (bottomMiddle + NUM_LEDS - 1 - i) % NUM_LEDS;
     }
 
+    float aspect()
+    {
+        uint16_t w = 0, h = 0;
+        for (const auto &s : LAYOUT_SIDES)
+        {
+            uint16_t &dim = s.side == Side::Top || s.side == Side::Bottom ? w : h;
+            dim = max(dim, s.count);
+        }
+        return w && h ? (float)w / h : 1;
+    }
+
     void toJson(JsonObject out)
     {
         out["start"] = cornerName(LAYOUT_START);

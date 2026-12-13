@@ -3,6 +3,7 @@
 #include <ESPmDNS.h>
 #include <FastLED.h>
 #include <WiFi.h>
+#include <esp_system.h>
 
 #include "api.h"
 #include "config.h"
@@ -61,11 +62,15 @@ namespace
             api::copyStream(leds, NUM_LEDS);
         else
         {
-            RenderCtx ctx{leds, NUM_LEDS, now, s.params[s.effect], s.color, s.effect != lastEffect};
+            uint8_t params[MAX_PARAMS];
+            memcpy(params, s.params[s.effect], MAX_PARAMS);
+            RenderCtx ctx{leds, NUM_LEDS, now, params, s.color, s.effect != lastEffect};
             if (ctx.first)
                 fill_solid(leds, NUM_LEDS, CRGB::Black);
             EFFECTS[s.effect].render(ctx);
             lastEffect = s.effect;
+            if (state::effectUpdate(s.effect, s.params[s.effect], params))
+                api::broadcastState();
         }
 
         // Ease brightness towards the target so power and slider changes fade.
@@ -87,7 +92,14 @@ void setup()
     Serial.println("\n" DEVICE_NAME " " FW_VERSION);
 
     layout::begin();
-    state::begin();
+    effectsBegin();
+
+    // A brownout reset means the LEDs drew more than the supply could give:
+    // come back at the default brightness instead of crashing again.
+    bool brownout = esp_reset_reason() == ESP_RST_BROWNOUT;
+    if (brownout)
+        Serial.println("Reset by brownout: starting at default brightness");
+    state::begin(brownout);
 
     FastLED.addLeds<LED_CHIPSET, LED_PIN, LED_COLOR_ORDER>(leds, NUM_LEDS).setCorrection(TypicalLEDStrip);
     if (LED_MAX_MILLIAMPS > 0)
