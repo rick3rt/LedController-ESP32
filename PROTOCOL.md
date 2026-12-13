@@ -4,6 +4,9 @@ How apps talk to the controller. The app's TypeScript types live in
 `LedController-App/src/device/protocol.ts`; change both together and bump
 `PROTOCOL_VERSION` (in `include/painting/config.h` and `protocol.ts`) on breaking changes.
 
+The shelves speak a protocol of their own in the same style: see
+[LED Shelves](#led-shelves-protocol-v1) at the end.
+
 The device is the source of truth: it renders all effects and remembers its
 state across reboots. Every connected app sees every change.
 
@@ -99,4 +102,77 @@ Handy for curl and home automation. Bodies are the same JSON as above, without `
 ```sh
 curl -X POST http://ledpainting.local/api/state -H 'Content-Type: application/json' \
      -d '{"on":true,"effect":"solid","color":[255,120,30]}'
+```
+
+# LED Shelves protocol (v1)
+
+The shelves (`pio run -e shelves`) in the same style: WebSocket at
+`ws://<host>/ws`, JSON text frames with a `t`, `ping`/`pong`, REST for curl,
+CORS open. The app's types are in `LedController-App/src/shelves/protocol.ts`;
+the version is `PROTOCOL_VERSION` in `include/shelves/config.h`. The JSON is
+built in `src/shelves/protocol.cpp`.
+
+- mDNS: `ledshelves.local`
+
+A **preset** is an effect with a look (colour, speed, fade, ...). Each preset
+keeps its own look: changing one leaves the others alone, and `restore` puts
+the current one back to how it came. Brightness, on/off and the microphone
+settings are the same for every preset.
+
+### Device → app
+
+On connect the device sends `info`, then `state`.
+
+```jsonc
+{ "t": "info", "name": "LED Shelves", "fw": "0.3.0", "proto": 1, "leds": 120,
+  "effects": [                       // each lists the look settings it uses, under its own names
+    { "id": "strobe", "name": "Strobe", "category": "Flashy", "params": [
+        { "id": "hue", "name": "Colour", "min": 0, "max": 255 },
+        { "id": "fade", "name": "Fade", "min": 0, "max": 255 },
+        { "id": "amount", "name": "Hit flashes", "min": 0, "max": 255 },
+        { "id": "spread", "name": "Colour change (0 = white)", "min": 0, "max": 255 } ] } ],
+  "presets": [                       // in order, grouped by effect; look: how it came
+    { "name": "Strobe white", "effect": "strobe", "look": { "hue": 0, "fade": 15, "amount": 140, "spread": 0 } } ],
+  "mic": [
+    { "id": "gate", "name": "Noise gate (dB)", "min": -90, "max": 0, "def": -50 } ] }
+```
+
+`category` is `Mellow`, `Lively` or `Flashy`. A param with `min` 0 and
+`max` 1 is a switch (`mirror`: from the centre).
+
+```jsonc
+{ "t": "state", "on": true, "brightness": 80,      // 0..255
+  "preset": 13,                                     // index into info.presets
+  "look": { "hue": 0, "fade": 15, "amount": 140, "spread": 0 },   // the current preset's
+  "mic": { "gate": -50, "beat": 6, "tilt": 3 } }
+```
+
+`state` goes to every app whenever anything changes.
+
+```jsonc
+{ "t": "audio", "level": 0.61, "bass": 0.8, "mid": 0.4, "treble": 0.3,   // 0..1
+  "bands": [0.9, 0.7, ...],          // 16, from 40 Hz to 10 kHz, 0..1
+  "beats": 812, "hits": 3141,        // counters: a change is a kick drum / a hi-hat, snare or clap
+  "db": -23.4,                       // input level, dBFS
+  "rate": 20012, "min": 1203, "max": 2894, "swapped": false }  // sample rate; raw ADC range over 0.5 s
+```
+
+What the microphone hears, 25 times a second, only to apps that asked.
+
+### App → device
+
+| message | effect |
+|---|---|
+| `{ "t": "set", ...partial state }` | Any of `on`, `brightness`, `preset` (an index, or a name for curl), `restore: true`, `look`, `mic`, applied in that order: `look` is for the preset current after this message. Values are clamped; look settings the preset's effect doesn't use are ignored. Answers `error` if nothing in it was known. |
+| `{ "t": "audio", "on": true }` | Start/stop receiving `audio`. |
+| `{ "t": "ping" }` | Device answers `pong`. |
+
+### REST
+
+- `GET /api/info`, `GET /api/state`, `GET /api/audio` (one `audio`, without `t`)
+- `POST /api/state` with a partial state, returns the new state
+
+```sh
+curl -X POST http://ledshelves.local/api/state -H 'Content-Type: application/json' \
+     -d '{"on":true,"preset":"Strobe white","restore":true}'
 ```
