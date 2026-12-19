@@ -7,7 +7,7 @@
 namespace api
 {
     void begin();
-    // From the main loop: sends what the microphone hears to the apps that
-    // asked for it.
+    // From the network task (core 0): sends what the microphone hears to
+    // the apps that asked for it.
     void loop(uint32_t now);
 }

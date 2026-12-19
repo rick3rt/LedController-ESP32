@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.4.0"
 #define PROTOCOL_VERSION 1 // "LED Shelves" in PROTOCOL.md; the app checks it
 #define DEVICE_NAME "LED Shelves"
 #define HOSTNAME "ledshelves" // the app finds it at ledshelves.local
@@ -23,6 +23,7 @@ constexpr uint16_t NUM_LEDS = LOWER_LEDS + UPPER_LEDS;
 #define DEFAULT_BRIGHTNESS 80  // 0..255, until set in the app
 
 #define RENDER_FPS 100 // the sound is analysed every 6.4 ms: flashes land within a frame
+                       // the app shows how many frames the LEDs really get
 
 // Microphone: a MAX9814's OUT, on an ADC1 pin (32..39). ADC2 doesn't work
 // while WiFi is on.

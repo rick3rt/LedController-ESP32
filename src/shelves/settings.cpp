@@ -12,9 +12,10 @@ namespace settings
     const Def GLOBALS[GLOBAL_COUNT] = {
         {"on", "On", 0, 1, 1},
         {"brightness", "Brightness", 0, 255, DEFAULT_BRIGHTNESS},
-        {"gate", "Noise gate (dB)", -90, 0, -50},
-        {"beat", "Beat threshold (dB)", 1, 20, 6},
+        {"gate", "Noise gate (dB)", -90, 0, -19}, // silence is -25 to -19.5 here, music -16 and up
+        {"beat", "Beat threshold (dB)", 1, 20, 11},
         {"tilt", "Treble boost (dB/octave)", 0, 9, 3},
+        {"dim", "Dim in quiet parts (%)", 0, 100, 60},
     };
 
     // Effects may call Amount and Colour change something else.

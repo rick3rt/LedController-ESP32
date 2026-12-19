@@ -8,6 +8,7 @@
 #include "config.h"
 #include "effects.h"
 #include "settings.h"
+#include "stats.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -18,6 +19,12 @@
 // The shelves: LED strips that follow the music from a microphone. The
 // effects are in effects.cpp, the sound analysis in analyzer.cpp; the app
 // changes the settings through api.cpp.
+//
+// The two cores split the work. Core 1 is the LEDs' alone (loop() here):
+// FastLED's output to the strips hangs for 2 s at a time when another task
+// with more priority shares its core. Core 0 has everything else: WiFi, the
+// web server's task, networkTask below, and the sound analysis (audio.cpp),
+// which has 51 ms of sound buffered when WiFi keeps it waiting.
 
 CRGB leds[NUM_LEDS];
 
@@ -42,14 +49,33 @@ namespace
     void render(uint32_t now)
     {
         // The effects draw the lower strip; the upper one gets a copy,
-        // stretched if it has a different length.
-        effects::render(leds, LOWER_LEDS, audio::read(), now);
-        for (uint16_t i = 0; i < UPPER_LEDS; i++)
-            upper[i] = lower[(uint32_t)i * LOWER_LEDS / (UPPER_LEDS ? UPPER_LEDS : 1)];
+        // stretched if it has a different length, unless the effect gives
+        // it a part of its own.
+        audio::Features a = audio::read();
+        if (!effects::render(leds, LOWER_LEDS, leds + LOWER_LEDS, UPPER_LEDS, a, now))
+            for (uint16_t i = 0; i < UPPER_LEDS; i++)
+                upper[i] = lower[(uint32_t)i * LOWER_LEDS / (UPPER_LEDS ? UPPER_LEDS : 1)];
 
-        // Off keeps the effects running in the dark, so on picks up the beat.
-        FastLED.setBrightness(settings::get(settings::ON) ? settings::get(settings::BRIGHTNESS) : 0);
+        // Quieter parts of the music dim it all, as far as the Dim setting
+        // says. Off keeps the effects running in the dark, so on picks up the beat.
+        static float dim = 1;
+        float want = 1 - settings::get(settings::DIM) / 100.0f * a.quiet;
+        dim += (want - dim) * (want < dim ? 0.02f : 0.1f); // eases down over ~0.5 s, back up quicker
+        FastLED.setBrightness(settings::get(settings::ON) ? (uint8_t)(settings::get(settings::BRIGHTNESS) * dim + 0.5f) : 0);
         FastLED.show();
+    }
+
+    // Core 0: the app's API, saving settings to flash, mDNS.
+    void networkTask(void *)
+    {
+        for (;;)
+        {
+            uint32_t now = millis();
+            networkLoop();
+            settings::loop(now);
+            api::loop(now);
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
     }
 }
 
@@ -80,19 +106,25 @@ void setup()
     WiFi.setSleep(false); // quicker answers to the app
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
     api::begin();
+    xTaskCreatePinnedToCore(networkTask, "network", 6144, nullptr, 3, nullptr, 0);
 }
 
+// Core 1: the LEDs, RENDER_FPS times a second.
 void loop()
 {
-    static uint32_t lastFrame = 0;
-    uint32_t now = millis();
+    static TickType_t wake = xTaskGetTickCount();
+    static uint32_t frames = 0, slowest = 0, countedAt = 0;
 
-    networkLoop();
-    settings::loop(now);
-    api::loop(now);
-
-    if (now - lastFrame < 1000 / RENDER_FPS)
-        return;
-    lastFrame = now;
-    render(now);
+    uint32_t started = millis();
+    render(started);
+    frames++;
+    slowest = max(slowest, millis() - started);
+    if (started - countedAt >= 1000)
+    {
+        stats::fps = frames;
+        stats::slowestMs = min(slowest, (uint32_t)UINT16_MAX);
+        frames = slowest = 0;
+        countedAt = started;
+    }
+    vTaskDelayUntil(&wake, pdMS_TO_TICKS(1000 / RENDER_FPS));
 }

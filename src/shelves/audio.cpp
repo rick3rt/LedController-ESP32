@@ -3,6 +3,7 @@
 #include "settings.h"
 
 #include <Arduino.h>
+#include <atomic>
 #include <driver/adc.h>
 #include <driver/i2s.h>
 #include <esp_timer.h>
@@ -38,6 +39,14 @@ namespace
     audio::Features unread; // merged since the last read()
     bool taken = true;
     audio::Status micStatus{MIC_SAMPLE_RATE, 0, 0, false};
+
+    // Raw samples for the network task: written here, read there. Only
+    // takes the memory once someone asks for them.
+    constexpr uint32_t RAW_SIZE = 16384; // 0.8 s
+    uint16_t *rawRing = nullptr;
+    std::atomic<uint32_t> rawWritten{0};
+    std::atomic<bool> rawOn{false};
+    uint32_t rawRead = 0; // the reader's alone
 
     void check(esp_err_t err, const char *what)
     {
@@ -76,6 +85,11 @@ namespace
         {
             m.bands[b] = max(into.bands[b], f.bands[b]);
             m.flux[b] = max(into.flux[b], f.flux[b]);
+        }
+        for (int r = 0; r < 3; r++)
+        {
+            m.rel[r] = max(into.rel[r], f.rel[r]);
+            m.att[r] = max(into.att[r], f.att[r]);
         }
         into = m;
     }
@@ -116,6 +130,13 @@ namespace
                 hi = max(hi, buf[i]);
             }
             order.fix(buf, n);
+            if (rawOn.load(std::memory_order_acquire))
+            {
+                uint32_t w = rawWritten.load(std::memory_order_relaxed);
+                for (int i = 0; i < n; i++)
+                    rawRing[(w + i) % RAW_SIZE] = buf[i];
+                rawWritten.store(w + n, std::memory_order_release);
+            }
 
             // The I2S clock only gets close to the rate asked for: measure it,
             // and give the analysis the real one so its bands sit right.
@@ -162,7 +183,8 @@ namespace audio
     void begin()
     {
         startI2s();
-        // Core 0, beside WiFi: the LEDs render on core 1. It mostly waits for the DMA.
+        // Core 0, beside WiFi: core 1 is the LEDs' alone (main.cpp). It
+        // mostly waits for the DMA, which holds 51 ms of sound.
         xTaskCreatePinnedToCore(task, "audio", 4096, nullptr, 5, nullptr, 0);
     }
 
@@ -189,5 +211,35 @@ namespace audio
         Status s = micStatus;
         portEXIT_CRITICAL(&mux);
         return s;
+    }
+
+    void streamRaw(bool on)
+    {
+        if (on && !rawRing)
+            rawRing = (uint16_t *)malloc(RAW_SIZE * sizeof(uint16_t));
+        if (on && !rawRing)
+            return; // no room
+        if (on && !rawOn)
+            rawRead = rawWritten.load(std::memory_order_acquire);
+        rawOn.store(on, std::memory_order_release);
+    }
+
+    int readRaw(uint16_t *dst, int max, int min, uint32_t *first)
+    {
+        if (!rawRing)
+            return 0;
+        uint32_t w = rawWritten.load(std::memory_order_acquire);
+        if (w - rawRead > RAW_SIZE - 512) // fell behind: skip to recent ones
+            rawRead = w - RAW_SIZE / 2;
+        int n = (int)(w - rawRead);
+        if (n < min)
+            return 0;
+        if (n > max)
+            n = max;
+        *first = rawRead;
+        for (int i = 0; i < n; i++)
+            dst[i] = rawRing[(rawRead + i) % RAW_SIZE];
+        rawRead += n;
+        return n;
     }
 }

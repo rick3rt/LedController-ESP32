@@ -18,6 +18,7 @@ namespace settings
         GATE, // the microphone: from here to the end
         BEAT,
         TILT,
+        DIM,
         GLOBAL_COUNT
     };
     constexpr uint8_t MIC_FIRST = GATE;

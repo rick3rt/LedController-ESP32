@@ -2,6 +2,7 @@
 #include "audio.h"
 #include "config.h"
 #include "protocol.h"
+#include "stats.h"
 
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
@@ -17,8 +18,11 @@ namespace
     AsyncWebServer server(80);
     AsyncWebSocket ws("/ws");
 
-    std::mutex lock; // guards audioClients
+    std::mutex lock; // guards audioClients and rawClients
     std::vector<uint32_t> audioClients;
+    std::vector<uint32_t> rawClients; // for tuning: the raw samples, binary
+
+    constexpr uint8_t BIN_RAW = 0x02;
 
     // WebSocket messages can arrive in pieces; reassemble small ones here.
     // All WS events run on the async_tcp task, so this needs no lock.
@@ -44,13 +48,13 @@ namespace
     {
         audio::Features f = audio::peek();
         audio::Status st = audio::status();
-        char buf[260];
+        char buf[300];
         snprintf(buf, sizeof(buf),
                  "{%s\"level\":%.2f,\"bass\":%.2f,\"mid\":%.2f,\"treble\":%.2f,\"beats\":%u,\"hits\":%u,"
-                 "\"db\":%.1f,\"rate\":%.0f,\"min\":%u,\"max\":%u,\"swapped\":%s,\"bands\":[",
+                 "\"db\":%.1f,\"quiet\":%.2f,\"rate\":%.0f,\"min\":%u,\"max\":%u,\"swapped\":%s,\"fps\":%u,\"slowest\":%u,\"bands\":[",
                  wsMessage ? "\"t\":\"audio\"," : "", f.level, f.bass, f.mid, f.treble, (unsigned)f.beats,
-                 (unsigned)f.hits, f.inputDb, st.sampleRate, (unsigned)st.rawMin, (unsigned)st.rawMax,
-                 st.swapped ? "true" : "false");
+                 (unsigned)f.hits, f.inputDb, f.quiet, st.sampleRate, (unsigned)st.rawMin, (unsigned)st.rawMax,
+                 st.swapped ? "true" : "false", (unsigned)stats::fps, (unsigned)stats::slowestMs);
         String s = buf;
         for (int b = 0; b < audio::NUM_BANDS; b++)
         {
@@ -66,14 +70,16 @@ namespace
         ws.textAll(stateJson(true));
     }
 
-    void listenAudio(uint32_t id, bool on)
+    void listen(std::vector<uint32_t> &clients, uint32_t id, bool on)
     {
         std::lock_guard<std::mutex> g(lock);
-        auto it = std::find(audioClients.begin(), audioClients.end(), id);
-        if (on && it == audioClients.end())
-            audioClients.push_back(id);
-        else if (!on && it != audioClients.end())
-            audioClients.erase(it);
+        auto it = std::find(clients.begin(), clients.end(), id);
+        if (on && it == clients.end())
+            clients.push_back(id);
+        else if (!on && it != clients.end())
+            clients.erase(it);
+        if (&clients == &rawClients)
+            audio::streamRaw(!rawClients.empty());
     }
 
     void handleText(AsyncWebSocketClient *client, const uint8_t *data, size_t len)
@@ -93,7 +99,9 @@ namespace
                 client->text("{\"t\":\"error\",\"msg\":\"nothing to set\"}");
         }
         else if (strcmp(t, "audio") == 0)
-            listenAudio(client->id(), doc["on"] | false);
+            listen(audioClients, client->id(), doc["on"] | false);
+        else if (strcmp(t, "raw") == 0)
+            listen(rawClients, client->id(), doc["on"] | false);
         else if (strcmp(t, "ping") == 0)
             client->text("{\"t\":\"pong\"}");
         else
@@ -109,7 +117,8 @@ namespace
             client->text(stateJson(true));
             break;
         case WS_EVT_DISCONNECT:
-            listenAudio(client->id(), false);
+            listen(audioClients, client->id(), false);
+            listen(rawClients, client->id(), false);
             break;
         case WS_EVT_DATA:
         {
@@ -188,11 +197,38 @@ namespace api
             ws.cleanupClients();
         }
 
+        std::vector<uint32_t> clients, raw;
+        {
+            std::lock_guard<std::mutex> g(lock);
+            raw = rawClients;
+        }
+        // Only taken when it can go out: what's taken and not sent is lost.
+        bool rawRoom = false;
+        for (uint32_t id : raw)
+            rawRoom |= ws.availableForWrite(id);
+        if (rawRoom)
+        {
+            // 0x02, 0, the first sample's index (u32), then the samples (u16),
+            // little endian. The samples start at an even byte: the ESP32
+            // can't write 16 bits anywhere else.
+            static uint16_t frame[3 + 1024];
+            uint32_t first;
+            int n = audio::readRaw(frame + 3, 1024, 256, &first);
+            if (n > 0)
+            {
+                uint8_t *bytes = (uint8_t *)frame;
+                bytes[0] = BIN_RAW;
+                bytes[1] = 0;
+                memcpy(bytes + 2, &first, 4);
+                for (uint32_t id : raw)
+                    if (ws.availableForWrite(id))
+                        ws.binary(id, bytes, 6 + 2 * n);
+            }
+        }
+
         if (now - lastAudio < AUDIO_MS)
             return;
         lastAudio = now;
-
-        std::vector<uint32_t> clients;
         {
             std::lock_guard<std::mutex> g(lock);
             clients = audioClients;

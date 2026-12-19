@@ -2,10 +2,14 @@
 #include "presets.h"
 
 #include <fxmath.h>
+#include <string.h>
 
 namespace
 {
     using audio::NUM_BANDS;
+    using audio::BASS;
+    using audio::MID;
+    using audio::TREBLE;
     using namespace settings;
 
     constexpr uint16_t MAX_LEDS = 300; // longest strip the effects' own buffers take
@@ -33,9 +37,15 @@ namespace
         float amount;             // 0..1, means something per effect: see EFFECTS[]
         float spread;             // 0..1, how far the colour changes
         bool first;               // just switched to this preset
+        CRGB *upper;              // the upper strip, for effects that draw it themselves
+        uint16_t nUpper;
     };
 
     uint8_t v8(float v) { return v <= 0 ? 0 : v >= 1 ? 255 : (uint8_t)(v * 255 + 0.5f); }
+
+    // A rel or att value (1: as loud as usual) as a brightness: the usual
+    // shows at about a third, twice the usual in full.
+    float lift(float rel) { return fx::clamp01((rel - 0.5f) * 0.66f); }
 
     // How far LED i is along whatever grows, in LEDs: from the start, or from
     // the centre when mirrored. span() is how far that can go.
@@ -458,15 +468,204 @@ namespace
             c.leds[random16(c.n)] = CHSV(hue + random8(1 + v8(c.spread * 0.5f)), 255, 255);
     }
 
+
+    // ---- Bands: bass, mids and treble each do something of their own.
+
+    // The three layers, each drawn over what's there. x runs 0 at the
+    // centre to 1 at the ends.
+    float fromCentre(int i, int n) { return fabsf(i + 0.5f - n * 0.5f) / (n * 0.5f); }
+
+    // The bass: a glow from the centre, wider and brighter as it gets louder,
+    // and pushed out to the ends by a kick.
+    void bassGlow(const Ctx &c, CRGB *leds, int n, float kick)
+    {
+        float b = lift(c.a.att[BASS]);
+        float width = 0.12f + 0.6f * b + 0.4f * kick;
+        float v = fmaxf(b * b, kick);
+        for (int i = 0; i < n; i++)
+        {
+            float x = fromCentre(i, n);
+            float w = fx::smooth(width, width * 0.4f, x);
+            if (w > 0)
+                leds[i] += CHSV(c.hue, 255, v8(v * w));
+        }
+    }
+
+    // The mids: slow waves drifting along, as bright as the mids are loud.
+    void midWaves(const Ctx &c, CRGB *leds, int n, float drift)
+    {
+        float m = lift(c.a.att[MID]);
+        uint8_t hue = c.hue + (uint8_t)(c.spread * 85);
+        for (int i = 0; i < n; i++)
+        {
+            float w = fx::wave((float)i / n * 2.5f + drift);
+            leds[i] += CHSV(hue, 230, v8(m * m * w * w * 0.8f));
+        }
+    }
+
+    // The treble: sparkles, more as it gets louder than usual (Sparkles: how
+    // many), and a burst on every hit. Each fades with Fade.
+    void trebleSparks(const Ctx &c, CRGB *leds, float *spark, int n)
+    {
+        float over = fx::clamp01((c.a.rel[TREBLE] - 1.1f) * 1.5f);
+        float perSec = c.amount * n * (0.5f + 6 * over);
+        int count = (int)(perSec * c.dt) + (random16() < (uint16_t)(fx::frac(perSec * c.dt) * 65535) ? 1 : 0);
+        if (c.hit)
+            count += 1 + (int)(c.amount * n * 0.15f * (0.5f + c.a.hitStrength));
+        for (int i = 0; i < n; i++)
+            spark[i] *= c.keep;
+        while (count-- > 0)
+            spark[random16(n)] = 0.6f + 0.4f * random8() / 255;
+        uint8_t hue = c.hue + (uint8_t)(c.spread * 170);
+        for (int i = 0; i < n; i++)
+            if (spark[i] > 0.02f)
+                leds[i] += CHSV(hue, 110, v8(spark[i]));
+    }
+
+    // All three on one strip (Sparkles: how many). Colour change: how far
+    // apart the three colours are.
+    void layers(Ctx &c)
+    {
+        static float spark[MAX_LEDS], drift = 0;
+        static Flash kick;
+        if (c.first)
+        {
+            memset(spark, 0, sizeof(spark));
+            kick = Flash{};
+        }
+        if (c.beat)
+            kick.fire(0.3f + 0.4f * c.a.beatStrength);
+        kick.step(c, 0.02f);
+        drift += c.dt * (0.03f + 0.5f * c.speed) * (0.5f + lift(c.a.att[MID]));
+
+        fill_solid(c.leds, c.n, CRGB::Black);
+        bassGlow(c, c.leds, c.n, kick.v);
+        midWaves(c, c.leds, c.n, drift);
+        trebleSparks(c, c.leds, spark, c.n);
+    }
+
+    // The lower shelf has the bass, the upper one the mids and treble.
+    void split(Ctx &c)
+    {
+        static float spark[MAX_LEDS], drift = 0;
+        static Flash kick;
+        if (c.first)
+        {
+            memset(spark, 0, sizeof(spark));
+            kick = Flash{};
+        }
+        if (c.beat)
+            kick.fire(0.4f + 0.6f * c.a.beatStrength);
+        kick.step(c, 0.03f);
+        drift += c.dt * (0.03f + 0.5f * c.speed) * (0.5f + lift(c.a.att[MID]));
+
+        fill_solid(c.leds, c.n, CRGB::Black);
+        bassGlow(c, c.leds, c.n, kick.v);
+        int n = min(c.nUpper, MAX_LEDS);
+        fill_solid(c.upper, n, CRGB::Black);
+        midWaves(c, c.upper, n, drift);
+        trebleSparks(c, c.upper, spark, n);
+    }
+
+    // A drum kit: kicks fill the strip from the centre, snares and claps
+    // (the 0.9 to 3.5 kHz bands jumping) light a block somewhere, hi-hats
+    // (above 5 kHz) tick single LEDs white. Sensitivity: how small a jump
+    // still counts. Colour change: how far the snare's colour is from the kick's.
+    void drums(Ctx &c)
+    {
+        static Flash kick, snare;
+        static float tick[MAX_LEDS];
+        static int block = 0;
+        static bool snareArmed = true, hatArmed = true;
+        if (c.first)
+        {
+            kick = snare = Flash{};
+            memset(tick, 0, sizeof(tick));
+        }
+
+        float need = 0.75f - 0.6f * c.amount;
+        float s = 0, h = 0;
+        for (int b = 9; b <= 12; b++)
+            s = fmaxf(s, c.a.flux[b]);
+        for (int b = 14; b < NUM_BANDS; b++)
+            h = fmaxf(h, c.a.flux[b]);
+
+        if (c.beat)
+            kick.fire(0.5f + 0.5f * c.a.beatStrength);
+        if (snareArmed && s > need)
+        {
+            snare.fire(0.5f + 0.5f * s);
+            block = random8(4);
+            snareArmed = false;
+        }
+        else if (s < need * 0.5f)
+            snareArmed = true;
+        for (int i = 0; i < c.n; i++)
+            tick[i] *= c.keep;
+        if (hatArmed && h > need)
+        {
+            for (int k = 1 + c.n / 30; k > 0; k--)
+                tick[random16(c.n)] = 0.5f + 0.5f * h;
+            hatArmed = false;
+        }
+        else if (h < need * 0.5f)
+            hatArmed = true;
+        kick.step(c, 0.03f);
+        snare.step(c, 0.02f);
+
+        // The kick spreads from the centre as it fades; the snare takes a
+        // quarter of the strip; the hats are on top.
+        uint8_t snareHue = c.hue + (uint8_t)(c.spread * 128);
+        int quarter = c.n / 4;
+        for (int i = 0; i < c.n; i++)
+        {
+            float x = fromCentre(i, c.n);
+            CRGB col = CHSV(c.hue, 255, v8(kick.v * fx::smooth(1.0f, 0.6f, x - (1 - kick.v))));
+            if (i / max(quarter, 1) == block)
+                col += CHSV(snareHue, 200, v8(snare.v));
+            if (tick[i] > 0.02f)
+                col += CRGB(v8(tick[i]), v8(tick[i]), v8(tick[i]));
+            c.leds[i] = col;
+        }
+    }
+
+    // Bass grows from the start of the strip, treble from the end, the mids
+    // glow where they meet: the balance moves with the sound.
+    void ends(Ctx &c)
+    {
+        static float bass = 0, treble = 0, mid = 0;
+        float follow = 1 - c.keep;
+        bass += (lift(c.a.att[BASS]) - bass) * fmaxf(follow, c.beat ? 0.6f : 0);
+        treble += (lift(c.a.att[TREBLE]) - treble) * follow;
+        mid += (lift(c.a.att[MID]) - mid) * follow;
+
+        float bassTo = 0.5f * bass * c.n, trebleFrom = c.n - 0.5f * treble * c.n;
+        uint8_t trebleHue = c.hue + (uint8_t)(c.spread * 160);
+        uint8_t midHue = c.hue + (uint8_t)(c.spread * 80);
+        float meet = (bassTo + trebleFrom) * 0.5f;
+        for (int i = 0; i < c.n; i++)
+        {
+            float x = i + 0.5f;
+            CRGB col = CRGB::Black;
+            if (x < bassTo)
+                col += CHSV(c.hue, 255, v8(fx::clamp01(bassTo - x) * (0.3f + 0.7f * bass)));
+            if (x > trebleFrom)
+                col += CHSV(trebleHue, 255, v8(fx::clamp01(x - trebleFrom) * (0.3f + 0.7f * treble)));
+            col += CHSV(midHue, 255, v8(mid * mid * fx::bump(x, meet, c.n * 0.12f)));
+            c.leds[i] = col;
+        }
+    }
+
     constexpr uint8_t bit(Look l) { return 1 << l; }
 
     struct EffectDef
     {
         const char *id, *name;
-        const char *category; // how lively: Mellow, Lively or Flashy
+        const char *category; // how lively: Mellow, Lively or Flashy; or Bands
         void (*render)(Ctx &);
         uint8_t uses;                  // looks, besides Amount and Colour change:
         const char *amount, *spread; // their labels, or nullptr when not used
+        bool both = false;           // draws the upper strip too
     };
 
     const EffectDef EFFECTS[effects::COUNT] = {
@@ -483,6 +682,10 @@ namespace
         {"bandhits", "Band hits", "Flashy", bandHits, bit(HUE) | bit(FADE) | bit(MIRROR), "Sensitivity", "Colour span"},
         {"comets", "Comets", "Lively", comets, bit(HUE) | bit(SPEED) | bit(FADE) | bit(MIRROR), "Sparks", "Colour change"},
         {"confetti", "Confetti", "Lively", confetti, bit(HUE) | bit(FADE) | bit(RANGE), "Amount", "Colour change"},
+        {"layers", "Layers", "Bands", layers, bit(HUE) | bit(SPEED) | bit(FADE), "Sparkles", "Colour change"},
+        {"drums", "Drums", "Bands", drums, bit(HUE) | bit(FADE), "Sensitivity", "Colour change"},
+        {"split", "Shelf split", "Bands", split, bit(HUE) | bit(SPEED) | bit(FADE), "Sparkles", "Colour change", true},
+        {"ends", "Bass vs treble", "Bands", ends, bit(HUE) | bit(FADE), nullptr, "Colour change"},
     };
 }
 
@@ -504,7 +707,7 @@ namespace effects
         return l == AMOUNT && e.amount ? e.amount : l == SPREAD && e.spread ? e.spread : LOOKS[l].label;
     }
 
-    void render(CRGB *leds, uint16_t n, const audio::Features &a, uint32_t now)
+    bool render(CRGB *leds, uint16_t n, CRGB *upper, uint16_t nUpper, const audio::Features &a, uint32_t now)
     {
         static uint32_t last = 0, lastBeats = 0, lastHits = 0;
         static int lastPreset = -1;
@@ -535,13 +738,19 @@ namespace effects
               get(MIRROR) != 0,
               get(AMOUNT) / 255.0f,
               get(SPREAD) / 255.0f,
-              p != lastPreset};
+              p != lastPreset,
+              upper, nUpper};
         lastBeats = a.beats;
         lastHits = a.hits;
         lastPreset = p;
 
+        const EffectDef &e = EFFECTS[presets::LIST[p].effect];
         if (c.first)
+        {
             fill_solid(leds, n, CRGB::Black);
-        EFFECTS[presets::LIST[p].effect].render(c);
+            fill_solid(upper, nUpper, CRGB::Black);
+        }
+        e.render(c);
+        return e.both;
     }
 }

@@ -25,6 +25,10 @@ namespace effects
         BAND_HITS,
         COMETS,
         CONFETTI,
+        LAYERS,
+        DRUMS,
+        SPLIT,
+        ENDS,
         COUNT
     };
 
@@ -35,6 +39,8 @@ namespace effects
     bool uses(uint8_t effect, settings::Look l);
     const char *label(uint8_t effect, settings::Look l);
 
-    // leds keeps the last frame: effects may draw over it.
-    void render(CRGB *leds, uint16_t n, const audio::Features &a, uint32_t now);
+    // Draws the lower strip, and the upper one too for effects that give it
+    // its own part: true then. Otherwise the caller copies the lower one up.
+    // Both keep the last frame: effects may draw over it.
+    bool render(CRGB *lower, uint16_t n, CRGB *upper, uint16_t nUpper, const audio::Features &a, uint32_t now);
 }

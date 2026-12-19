@@ -57,6 +57,8 @@ namespace protocol
             JsonObject o = list.add<JsonObject>();
             o["name"] = pre.name;
             o["effect"] = effects::id(pre.effect);
+            if (pre.extra)
+                o["extra"] = true;
             JsonObject look = o["look"].to<JsonObject>();
             for (uint8_t k = 0; k < LOOK_COUNT; k++)
                 if (effects::uses(pre.effect, (Look)k))

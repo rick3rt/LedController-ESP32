@@ -19,9 +19,9 @@ namespace audio
 
     struct Tuning
     {
-        float gateDb = -50; // input quieter than this is silence: everything goes dark
+        float gateDb = -19; // input (100 Hz..2 kHz) quieter than this is silence: everything goes dark
         float rangeDb = 30; // levels this far below the recent loudest show as 0
-        float beatDb = 6;   // how far the kick range (or the treble, for hits) has to jump within ~50 ms
+        float beatDb = 11;  // how far the kick range (or the treble, for hits) has to jump within ~50 ms
         float tiltDb = 3;   // spectrum boost per octave above 250 Hz (music has little treble)
     };
 
@@ -36,7 +36,22 @@ namespace audio
         float beatStrength = 0;              // of the latest beat, 0..1
         uint32_t hits = 0;                   // counts up on every hit in the treble: hi-hats, snares, claps
         float hitStrength = 0;               // of the latest hit, 0..1
-        float inputDb = -100;                // input level, to set the gate by
+        float inputDb = -100;                // input level from 100 Hz to 2 kHz, to set the gate by
+
+        // Bass, mid and treble the way MilkDrop hears them: each against its
+        // own average of the last few seconds, so 1 is as loud as usual, 2
+        // twice that. Steady sound, noise too, sits at 1: only what changes
+        // moves. rel is now, att a little smoothed, for things that glide.
+        float rel[3] = {}, att[3] = {}; // [Range]
+        // 0 while the music is as loud as it has been lately, rising to 1
+        // as it gets quieter (a break, a quiet intro) and in silence.
+        float quiet = 1;
+    };
+    enum Range : uint8_t
+    {
+        BASS,
+        MID,
+        TREBLE
     };
 
     // Puts each pair of samples from the ESP32's I2S ADC in the right order.
@@ -90,9 +105,11 @@ namespace audio
         // FFT bins, as [lo, hi) ranges
         int edge[NUM_BANDS + 1];
         float octaves[NUM_BANDS]; // above 250 Hz, for the tilt
-        int bassLo, bassHi, midHi, trebleHi, kickLo, kickHi;
+        int bassLo, bassHi, midHi, trebleHi, kickLo, kickHi, gateLo, gateHi;
 
-        Ref levelRef, bandRef, bassRef, midRef, trebleRef;
+        Ref levelRef, bandRef, bassRef, midRef, trebleRef, kickRef;
+        float avg[3] = {}, longAvg[3] = {}; // amplitudes, for rel and att
+        float shortDb = -100, usualDb = -100; // for quiet
         // Recent frames, to see how far something just jumped: the rise is
         // from the lowest of the last RISE frames (51 ms at 20 kHz), and a
         // band's jump only counts above the loudest of all HISTORY (102 ms).

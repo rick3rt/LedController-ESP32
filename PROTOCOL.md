@@ -124,7 +124,7 @@ settings are the same for every preset.
 On connect the device sends `info`, then `state`.
 
 ```jsonc
-{ "t": "info", "name": "LED Shelves", "fw": "0.3.0", "proto": 1, "leds": 120,
+{ "t": "info", "name": "LED Shelves", "fw": "0.4.0", "proto": 1, "leds": 120,
   "effects": [                       // each lists the look settings it uses, under its own names
     { "id": "strobe", "name": "Strobe", "category": "Flashy", "params": [
         { "id": "hue", "name": "Colour", "min": 0, "max": 255 },
@@ -132,19 +132,22 @@ On connect the device sends `info`, then `state`.
         { "id": "amount", "name": "Hit flashes", "min": 0, "max": 255 },
         { "id": "spread", "name": "Colour change (0 = white)", "min": 0, "max": 255 } ] } ],
   "presets": [                       // in order, grouped by effect; look: how it came
-    { "name": "Strobe white", "effect": "strobe", "look": { "hue": 0, "fade": 15, "amount": 140, "spread": 0 } } ],
+    { "name": "Strobe white", "effect": "strobe", "look": { "hue": 0, "fade": 15, "amount": 140, "spread": 0 } },
+    { "name": "Confetti", "effect": "confetti", "look": { ... }, "extra": true } ],
   "mic": [
     { "id": "gate", "name": "Noise gate (dB)", "min": -90, "max": 0, "def": -50 } ] }
 ```
 
-`category` is `Mellow`, `Lively` or `Flashy`. A param with `min` 0 and
-`max` 1 is a switch (`mirror`: from the centre).
+`category` is `Mellow`, `Lively`, `Flashy` or `Bands` (bass, mids and
+treble each doing their own thing). A preset with `extra` belongs in a list
+of its own, apart from its effect's category; it's left out when false. A
+param with `min` 0 and `max` 1 is a switch (`mirror`: from the centre).
 
 ```jsonc
 { "t": "state", "on": true, "brightness": 80,      // 0..255
   "preset": 13,                                     // index into info.presets
   "look": { "hue": 0, "fade": 15, "amount": 140, "spread": 0 },   // the current preset's
-  "mic": { "gate": -50, "beat": 6, "tilt": 3 } }
+  "mic": { "gate": -50, "beat": 6, "tilt": 3, "dim": 60 } }
 ```
 
 `state` goes to every app whenever anything changes.
@@ -153,8 +156,10 @@ On connect the device sends `info`, then `state`.
 { "t": "audio", "level": 0.61, "bass": 0.8, "mid": 0.4, "treble": 0.3,   // 0..1
   "bands": [0.9, 0.7, ...],          // 16, from 40 Hz to 10 kHz, 0..1
   "beats": 812, "hits": 3141,        // counters: a change is a kick drum / a hi-hat, snare or clap
-  "db": -23.4,                       // input level, dBFS
-  "rate": 20012, "min": 1203, "max": 2894, "swapped": false }  // sample rate; raw ADC range over 0.5 s
+  "db": -23.4,                       // input level from 100 Hz to 2 kHz, dB (0: a sine filling the ADC); the gate compares this
+  "quiet": 0.2,                      // 0 as loud as the music has been lately .. 1 much quieter, or silence: dims by mic.dim percent of this
+  "rate": 20012, "min": 1203, "max": 2894, "swapped": false,   // sample rate; raw ADC range over 0.5 s
+  "fps": 100, "slowest": 2 }         // LED frames in the last second, and the slowest of them in ms
 ```
 
 What the microphone hears, 25 times a second, only to apps that asked.
@@ -165,6 +170,7 @@ What the microphone hears, 25 times a second, only to apps that asked.
 |---|---|
 | `{ "t": "set", ...partial state }` | Any of `on`, `brightness`, `preset` (an index, or a name for curl), `restore: true`, `look`, `mic`, applied in that order: `look` is for the preset current after this message. Values are clamped; look settings the preset's effect doesn't use are ignored. Answers `error` if nothing in it was known. |
 | `{ "t": "audio", "on": true }` | Start/stop receiving `audio`. |
+| `{ "t": "raw", "on": true }` | Start/stop receiving the microphone's samples, for tuning on a PC: binary frames of `0x02 0x00`, the first sample's index (u32, counted since the stream started: a jump means samples were lost), then 256 to 1024 samples (u16, 12 bit, centred around ~1550), little endian. About 40 kB/s. |
 | `{ "t": "ping" }` | Device answers `pong`. |
 
 ### REST

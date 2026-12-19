@@ -22,4 +22,11 @@ namespace audio
     // For the app: the latest features, without taking them.
     Features peek();
     Status status();
+
+    // For tuning on a PC: the samples as the analysis gets them (12 bit,
+    // pairs in order). streamRaw(true) starts keeping them; readRaw() gives
+    // what came since, once there are at least min, with the index of the
+    // first, counted since the start: a gap means some were lost.
+    void streamRaw(bool on);
+    int readRaw(uint16_t *dst, int max, int min, uint32_t *first);
 }
